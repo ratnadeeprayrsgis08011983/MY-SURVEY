@@ -1,0 +1,285 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>MY SURVEY APPLICATION</title>
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+
+<!-- Leaflet CSS -->
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"/>
+
+<!-- JSZip -->
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+
+<style>
+body {
+    margin: 0;
+    font-family: Arial, sans-serif;
+}
+
+/* Header */
+header {
+    background: #006f9a;
+    color: white;
+    text-align: center;
+    padding: 12px;
+    font-size: 22px;
+    font-weight: bold;
+}
+
+/* Layout */
+.container {
+    display: flex;
+    height: calc(100vh - 110px);
+}
+
+/* Left Panel */
+.panel {
+    width: 35%;
+    padding: 12px;
+    background: #ffffff;
+    overflow-y: auto;
+    box-sizing: border-box;
+    border-right: 2px solid #ddd;
+}
+
+/* Map */
+#map {
+    width: 65%;
+    height: 100%;
+}
+
+/* Inputs */
+input, textarea {
+    width: 100%;
+    padding: 8px;
+    margin: 6px 0;
+    font-size: 14px;
+    box-sizing: border-box;
+}
+
+/* Buttons (full-width blue like screenshot) */
+button {
+    width: 100%;
+    background: #006f9a;
+    color: white;
+    border: none;
+    padding: 10px;
+    font-size: 15px;
+    cursor: pointer;
+    margin: 8px 0;
+}
+
+button:hover {
+    background: #004f6f;
+}
+
+/* List */
+.list {
+    max-height: 150px;
+    overflow-y: auto;
+    font-size: 13px;
+    border: 1px solid #ccc;
+    padding: 5px;
+}
+
+/* Footer */
+footer {
+    background: #006f9a;
+    color: white;
+    text-align: center;
+    padding: 10px;
+    font-size: 13px;
+}
+
+/* Mobile */
+@media (max-width: 768px) {
+    .container {
+        flex-direction: column;
+    }
+    .panel, #map {
+        width: 100%;
+        height: 50vh;
+    }
+}
+</style>
+</head>
+
+<body>
+
+<header>
+    MY SURVEY APPLICATION
+</header>
+
+<div class="container">
+
+    <!-- LEFT SIDE FORM -->
+    <div class="panel">
+
+        <button onclick="pickPoint()">📍 Pick Point</button>
+
+        <input id="pid" placeholder="Point ID">
+        <input id="pname" placeholder="Point Name">
+        <textarea id="pdesc" placeholder="Description" rows="4"></textarea>
+
+        <input type="file" id="photo" accept="image/*" capture="environment">
+
+        <button onclick="savePoint()">💾 Save Point</button>
+        <button onclick="downloadData()">⬇️ Download CSV + Photos</button>
+
+        <b>Captured Points</b>
+        <div class="list" id="pointList"></div>
+
+    </div>
+
+    <!-- RIGHT SIDE MAP -->
+    <div id="map"></div>
+
+</div>
+
+<footer>
+Prepared by Dr. Ratnadeep Ray, Assistant Professor, Dept. of Earth sciences and Remote Sensing JIS University
+</footer>
+
+<!-- Leaflet JS -->
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+
+<script>
+/* Map Initialization */
+let map = L.map('map').setView([22.57, 88.36], 15);
+
+L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+    maxZoom: 19
+}).addTo(map);
+
+/* Variables */
+let currentMarker, accuracyCircle;
+let pickedLatLng = null;
+let points = [];
+let photoStore = [];
+
+/* Live GPS Tracking – Improved */
+navigator.geolocation.watchPosition(
+    pos => {
+        const lat = pos.coords.latitude;
+        const lng = pos.coords.longitude;
+        const acc = pos.coords.accuracy; // meters
+
+        // Ignore very poor GPS fixes (>100m)
+        if (acc > 100) {
+            console.warn("Low accuracy:", acc);
+            return;
+        }
+
+        if (!currentMarker) {
+            currentMarker = L.marker([lat, lng]).addTo(map)
+                .bindPopup("Live Location<br>Accuracy: ±" + acc.toFixed(1) + " m")
+                .openPopup();
+
+            accuracyCircle = L.circle([lat, lng], {
+                radius: acc,
+                color: "blue",
+                fillOpacity: 0.1
+            }).addTo(map);
+
+            map.setView([lat, lng], 18);
+        } else {
+            currentMarker.setLatLng([lat, lng])
+                .setPopupContent("Live Location<br>Accuracy: ±" + acc.toFixed(1) + " m");
+
+            accuracyCircle.setLatLng([lat, lng]).setRadius(acc);
+        }
+    },
+    err => {
+        alert("GPS Error: " + err.message);
+    },
+    {
+        enableHighAccuracy: true,
+        maximumAge: 0,
+        timeout: 15000
+    }
+);
+
+
+/* Pick Point */
+function pickPoint() {
+    if (!currentMarker) {
+        alert("Location not ready");
+        return;
+    }
+    pickedLatLng = currentMarker.getLatLng();
+    alert("Point picked:\nLat: " + pickedLatLng.lat + "\nLng: " + pickedLatLng.lng);
+}
+
+/* Save Point */
+function savePoint() {
+    if (!pickedLatLng) {
+        alert("Pick a point first");
+        return;
+    }
+
+    let id = pid.value.trim();
+    let name = pname.value.trim();
+    let desc = pdesc.value.trim();
+    let file = photo.files[0];
+
+    if (!id || !name || !file) {
+        alert("Point ID, Name and Photo are mandatory");
+        return;
+    }
+
+    let filename = id + "_" + Date.now() + ".jpg";
+    photoStore.push({ name: filename, file });
+
+    points.push({
+        id, name,
+        lat: pickedLatLng.lat,
+        lng: pickedLatLng.lng,
+        desc,
+        photo: filename
+    });
+
+    L.marker(pickedLatLng).addTo(map)
+        .bindPopup("<b>" + name + "</b><br>" + desc);
+
+    document.getElementById("pointList").innerHTML +=
+        "<div>" + id + " - " + name + "</div>";
+
+    pid.value = "";
+    pname.value = "";
+    pdesc.value = "";
+    photo.value = "";
+    pickedLatLng = null;
+}
+
+/* Download CSV + Photos */
+function downloadData() {
+    if (points.length === 0) {
+        alert("No data available");
+        return;
+    }
+
+    let csv = "ID,Name,Latitude,Longitude,Description,Photo\n";
+    points.forEach(p => {
+        csv += `${p.id},${p.name},${p.lat},${p.lng},"${p.desc}",${p.photo}\n`;
+    });
+
+    let zip = new JSZip();
+    zip.file("survey_data.csv", csv);
+
+    let photoFolder = zip.folder("photos");
+    photoStore.forEach(p => {
+        photoFolder.file(p.name, p.file);
+    });
+
+    zip.generateAsync({ type: "blob" }).then(content => {
+        let a = document.createElement("a");
+        a.href = URL.createObjectURL(content);
+        a.download = "survey_output.zip";
+        a.click();
+    });
+}
+</script>
+
+</body>
+</html>
